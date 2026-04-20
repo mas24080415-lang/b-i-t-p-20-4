@@ -1,0 +1,155 @@
+import os
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# ====== DUONG DAN FILE ======
+INPUT_FILE = r"D:\lập trình máy tính\ASEAN Member States Selected Basic Indicators.xlsx"
+OUTPUT_EXCEL = r"D:\lập trình máy tính\bao_cao_phan_tich_kinh_te_ASEAN.xlsx"
+OUTPUT_GDP_CHART = r"D:\lập trình máy tính\bieu_do_gdp.png"
+OUTPUT_GDP_PC_CHART = r"D:\lập trình máy tính\bieu_do_gdp_binh_quan_dau_nguoi.png"
+
+
+def mo_file(path):
+    try:
+        os.startfile(path)
+    except Exception:
+        print(f"Khong tu mo duoc file: {path}")
+
+
+def load_data(file_path):
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"Khong tim thay file: {file_path}")
+
+    ext = os.path.splitext(file_path)[1].lower()
+
+    if ext == ".csv":
+        df = pd.read_csv(file_path)
+        required_cols = {"Country", "Year", "GDP", "Population"}
+        if not required_cols.issubset(df.columns):
+            raise ValueError("File CSV phai co cac cot: Country, Year, GDP, Population")
+        return df[["Country", "Year", "GDP", "Population"]].copy()
+
+    elif ext in [".xlsx", ".xls"]:
+        raw = pd.read_excel(file_path, header=None)
+
+        year = 2024
+        for value in raw.iloc[:8, :].stack(dropna=False):
+            text = str(value)
+            if "Selected Basic Indicators" in text:
+                parts = text.split(",")
+                if len(parts) >= 2:
+                    maybe_year = parts[-1].strip()
+                    if maybe_year.isdigit():
+                        year = int(maybe_year)
+                break
+
+        df = raw.iloc[9:20, [2, 4, 9]].copy()
+        df.columns = ["Country", "Population_thousand", "GDP_billion_USD"]
+
+        df["Country"] = df["Country"].astype(str).str.replace(r"\s+\d+$", "", regex=True).str.strip()
+        df["Year"] = year
+        df["Population"] = pd.to_numeric(df["Population_thousand"], errors="coerce") * 1000
+        df["GDP"] = pd.to_numeric(df["GDP_billion_USD"], errors="coerce") * 1_000_000_000
+
+        df = df[["Country", "Year", "GDP", "Population"]].dropna().reset_index(drop=True)
+        return df
+
+    else:
+        raise ValueError("Chi ho tro file CSV hoac Excel (.csv/.xlsx/.xls)")
+
+
+def main():
+    df = load_data(INPUT_FILE)
+
+    print("=== 5 DONG DAU TIEN ===")
+    print(df.head())
+
+    print("\n=== KIEM TRA DU LIEU THIEU ===")
+    print(df.isnull().sum())
+
+    df["GDP_per_capita"] = df["GDP"] / df["Population"]
+
+    print("\n=== GDP TRUNG BINH TOAN BO CAC QUOC GIA ===")
+    print(df["GDP"].mean())
+
+    print("\n=== GDP TRUNG BINH THEO TUNG QUOC GIA ===")
+    print(df.groupby("Country")["GDP"].mean().sort_values(ascending=False))
+
+    rank_gdp = df.sort_values("GDP", ascending=False).reset_index(drop=True)
+    rank_gdp.index = rank_gdp.index + 1
+
+    rank_pc = df.sort_values("GDP_per_capita", ascending=False).reset_index(drop=True)
+    rank_pc.index = rank_pc.index + 1
+
+    print("\n=== XEP HANG THEO GDP ===")
+    print(rank_gdp[["Country", "GDP"]])
+
+    print("\n=== XEP HANG THEO GDP/NGUOI ===")
+    print(rank_pc[["Country", "GDP_per_capita"]])
+
+    max_gdp_country = rank_gdp.iloc[0]["Country"]
+    max_pc_country = rank_pc.iloc[0]["Country"]
+
+    vn_gdp_rank = int(rank_gdp[rank_gdp["Country"] == "Viet Nam"].index[0])
+    vn_pc_rank = int(rank_pc[rank_pc["Country"] == "Viet Nam"].index[0])
+
+    print("\n=== KET LUAN ===")
+    print("Quoc gia co GDP lon nhat:", max_gdp_country)
+    print("Quoc gia co GDP/nguoi cao nhat:", max_pc_country)
+    print("Viet Nam dung thu", vn_gdp_rank, "theo GDP")
+    print("Viet Nam dung thu", vn_pc_rank, "theo GDP/nguoi")
+
+    plt.figure(figsize=(12, 6))
+    plt.bar(rank_gdp["Country"], rank_gdp["GDP"] / 1_000_000_000)
+    plt.title("GDP cua cac quoc gia ASEAN")
+    plt.xlabel("Quoc gia")
+    plt.ylabel("GDP (ty USD)")
+    plt.xticks(rotation=45)
+    plt.tight_layout()
+    plt.savefig(OUTPUT_GDP_CHART, dpi=200)
+    plt.close()
+
+    plt.figure(figsize=(12, 6))
+    plt.bar(rank_pc["Country"], rank_pc["GDP_per_capita"])
+    plt.title("GDP binh quan dau nguoi cua cac quoc gia ASEAN")
+    plt.xlabel("Quoc gia")
+    plt.ylabel("GDP/nguoi (USD)")
+    plt.xticks(rotation=45)
+    plt.tight_layout()
+    plt.savefig(OUTPUT_GDP_PC_CHART, dpi=200)
+    plt.close()
+
+    ranking = df[["Country", "Year", "GDP", "Population", "GDP_per_capita"]].copy()
+    ranking["Rank_GDP"] = ranking["GDP"].rank(ascending=False, method="min").astype(int)
+    ranking["Rank_GDP_per_capita"] = ranking["GDP_per_capita"].rank(ascending=False, method="min").astype(int)
+    ranking = ranking.sort_values("Rank_GDP")
+
+    with pd.ExcelWriter(OUTPUT_EXCEL, engine="openpyxl") as writer:
+        df[["Country", "Year", "GDP", "Population"]].to_excel(writer, sheet_name="Sheet1_Du_lieu_goc", index=False)
+        df[["Country", "Year", "GDP", "Population", "GDP_per_capita"]].to_excel(
+            writer, sheet_name="Sheet2_GDP_per_capita", index=False
+        )
+        ranking.to_excel(writer, sheet_name="Sheet3_Xep_hang", index=False)
+
+    print("\n=== NHAN XET ===")
+    print("- Indonesia co GDP lon nhat vi quy mo nen kinh te va dan so rat lon.")
+    print("- Singapore co GDP/nguoi cao nhat do thu nhap cao, nen kinh te phat trien manh.")
+    print("- Viet Nam co tong GDP kha cao nhung GDP/nguoi van thap hon mot so nuoc do dan so lon.")
+    print("- Su chenh lech giua cac nuoc ASEAN kha ro, the hien muc do phat trien khong dong deu.")
+
+    print("\nDa xuat file Excel:", OUTPUT_EXCEL)
+    print("Da luu bieu do GDP:", OUTPUT_GDP_CHART)
+    print("Da luu bieu do GDP/nguoi:", OUTPUT_GDP_PC_CHART)
+
+    # TU DONG MO FILE SAU KHI CHAY XONG
+    mo_file(OUTPUT_EXCEL)
+    mo_file(OUTPUT_GDP_CHART)
+    mo_file(OUTPUT_GDP_PC_CHART)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        print("\nCHUONG TRINH :")
+        print(e)
